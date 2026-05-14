@@ -1,0 +1,6 @@
+#!/bin/bash
+{{ ansible_managed | comment }}
+# enhance-image.sh — hook exécuté par install.sh durant le build des images
+# Sentry. À utiliser pour installer des plugins/intégrations supplémentaires
+# (ex: pip install sentry-plugin-xxx). Vide par défaut.
+set -euo pipefail

@@ -1,0 +1,54 @@
+---
+# Attendre que le container web réponde avant de tenter le createuser.
+# La stack est lancée par systemd; au démarrage initial il faut un peu de temps
+# pour les migrations DB / bootstrap Snuba.
+
+- name: Ensure sentry service is running
+  ansible.builtin.systemd:
+    name: sentry
+    state: started
+
+- name: Wait for Sentry web to accept connections
+  ansible.builtin.wait_for:
+    host: "{{ sentry_bind_address }}"
+    port: "{{ sentry_bind_port }}"
+    timeout: 600
+    sleep: 5
+
+- name: Check if superuser marker exists
+  ansible.builtin.stat:
+    path: "{{ sentry_superuser_marker }}"
+  register: superuser_marker
+
+- name: Create / update Sentry superuser (one-shot, idempotent via marker)
+  # `sentry createuser --no-input --password X` ne set pas toujours le mot
+  # de passe de façon fiable selon les versions (constaté: hash placeholder
+  # incorrect). On passe par `sentry shell` (lecture stdin) qui garantit le
+  # hash via set_password() de Django + idempotence (get_or_create).
+  ansible.builtin.shell:
+    chdir: "{{ sentry_install_dir }}"
+    cmd: |
+      {{ docker_compose_command }} --env-file .env.custom exec -T web sentry shell <<'PY'
+      from django.contrib.auth import get_user_model
+      User = get_user_model()
+      user, created = User.objects.get_or_create(
+          email={{ sentry_superuser_email | to_json }},
+          defaults={'username': {{ sentry_superuser_email | to_json }}, 'is_superuser': True, 'is_staff': True, 'is_active': True},
+      )
+      user.is_superuser = True
+      user.is_staff = True
+      user.is_active = True
+      user.set_password({{ sentry_superuser_password | to_json }})
+      user.save()
+      print('created' if created else 'updated', user.email)
+      PY
+  register: createuser_result
+  changed_when: "'created ' in (createuser_result.stdout | default(''))"
+  when: not superuser_marker.stat.exists
+
+- name: Mark superuser as created
+  ansible.builtin.copy:
+    content: "{{ sentry_superuser_email }}\n"
+    dest: "{{ sentry_superuser_marker }}"
+    mode: "0600"
+  when: not superuser_marker.stat.exists

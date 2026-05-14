@@ -1,0 +1,8 @@
+---
+# Production environment variables for Sentry deployment
+product_name: sentry
+sentry_version: "24.11.1"
+sentry_smtp_server: "toto.mail.com"
+
+# Base paths
+sentry_base_path: "/home/app/{{ product_name }}"

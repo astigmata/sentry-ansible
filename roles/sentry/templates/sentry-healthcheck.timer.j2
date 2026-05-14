@@ -1,0 +1,13 @@
+{{ ansible_managed | comment }}
+[Unit]
+Description=Run Sentry healthcheck every {{ sentry_healthcheck_interval }}
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ sentry_healthcheck_interval }}
+AccuracySec=30s
+Persistent=true
+Unit=sentry-healthcheck.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,73 @@
+---
+- hosts: sentry_hosts
+  user: vagrant
+  become: yes
+  vars_files:
+    - group_vars/become_password.yml
+    - "vars/env_{{ env }}.yml"
+    - vars/password.yml
+
+  tasks:
+  - name: "Ensure the parent directory exists"
+    file:
+      path: "/home/app/{{ product_name }}/"
+      state: directory
+      mode: '0755'
+
+  - name: "Clone the Sentry Self-Hosted repository (modern)"
+    git:
+      repo: https://github.com/getsentry/self-hosted.git
+      dest: "/home/app/{{ product_name }}/"
+      version: master
+      clone: yes
+      force: yes
+      update: yes
+
+  - name: "Run Sentry install script (non-interactive mode)"
+    shell: >
+      SENTRY_IMAGE=getsentry/sentry:{{ sentry_version }}
+      ./install.sh
+      --skip-user-creation
+      --no-report-self-hosted-issues
+    args:
+      chdir: "/home/app/{{ product_name }}/"
+      creates: "/home/app/{{ product_name }}/.env"
+
+  - name: "Configure the mail (SMTP) server in .env"
+    lineinfile:
+       path: "/home/app/{{ product_name }}/.env"
+       regexp: '^SENTRY_MAIL_HOST='
+       line: "SENTRY_MAIL_HOST={{ sentry_smtp_server }}"
+       state: present
+
+  - name: "Start all Sentry services (Docker Compose)"
+    command: docker compose up -d
+    args:
+      chdir: "/home/app/{{ product_name }}"
+    register: docker_output
+    changed_when: "'Starting' in docker_output.stdout or 'Creating' in docker_output.stdout or 'Started' in docker_output.stdout"
+
+  - name: "Check if the admin user was already created (via lock file)"
+    stat:
+      path: "/home/app/{{ product_name }}/.admin_created_{{ sentry_admin_mail }}"
+    register: is_sentry_admin_mail
+
+  - name: "Create Sentry Super-Admin user (if not existing)"
+    shell: >
+      docker compose
+      run --rm web createuser
+      --force-update
+      --superuser
+      --email {{ sentry_admin_mail }}
+      --password {{ sentry_admin_pwd }}
+    args:
+      chdir: "/home/app/{{ product_name }}/"
+    when: not is_sentry_admin_mail.stat.exists
+    register: create_user_output
+
+  - name: "Create the lock file to mark the user as created"
+    file:
+      path: "/home/app/{{ product_name }}/.admin_created_{{ sentry_admin_mail }}"
+      state: touch
+      mode: '0644'
+    when: create_user_output.changed

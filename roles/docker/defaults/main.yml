@@ -1,0 +1,9 @@
+---
+docker_apt_keyring: /etc/apt/keyrings/docker.asc
+docker_apt_list: /etc/apt/sources.list.d/docker.list
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin

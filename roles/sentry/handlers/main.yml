@@ -1,0 +1,36 @@
+---
+# Lancer install.sh (= upgrade ou (re)génération de la config) puis redémarrer
+# le service systemd. L'ordre est important: install.sh stoppe la stack à la
+# fin, donc le restart du service la relance avec la nouvelle conf.
+
+- name: run sentry install
+  ansible.builtin.command:
+    cmd: "{{ sentry_install_script }} {{ sentry_install_flags | join(' ') }}"
+    chdir: "{{ sentry_install_dir }}"
+  environment:
+    COMPOSE_HTTP_TIMEOUT: "180"
+    # Sentry 26.x ajoute des prompts interactifs (ex: migration des profiles
+    # vers SeaweedFS, modification automatique de config.yml). Cette var dit
+    # "applique sans demander" et est respectée par tous les scripts de
+    # bootstrap qui prompteraient sinon.
+    APPLY_AUTOMATIC_CONFIG_UPDATES: "1"
+  changed_when: true
+  listen: sentry_changed
+
+- name: write installed version marker
+  ansible.builtin.copy:
+    content: "{{ sentry_version }}\n"
+    dest: "{{ sentry_version_marker }}"
+    mode: "0644"
+  listen: sentry_changed
+
+- name: restart sentry
+  ansible.builtin.systemd:
+    name: sentry
+    state: restarted
+    daemon_reload: true
+  listen: sentry_changed
+
+- name: reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true

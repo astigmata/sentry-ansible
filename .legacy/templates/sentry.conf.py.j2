@@ -1,0 +1,51 @@
+# Sentry configuration file - Ultra minimal version
+import os.path
+
+CONF_ROOT = os.path.dirname(__file__)
+
+# Database Configuration
+DATABASES = {
+    "default": {
+        "ENGINE": "sentry.db.postgres",
+        "NAME": "{{ postgres_db }}",
+        "USER": "{{ postgres_user }}",
+        "PASSWORD": "{{ postgres_password }}",
+        "HOST": "{{ postgres_host }}",
+        "PORT": "5432",
+        "AUTOCOMMIT": True,
+        "ATOMIC_REQUESTS": False,
+    }
+}
+
+# Redis Configuration
+SENTRY_OPTIONS = {
+    "redis.clusters": {
+        "default": {
+            "hosts": {
+                0: {
+                    "host": "{{ redis_host }}",
+                    "password": "{{ redis_password }}",
+                    "port": "6379",
+                    "db": "0",
+                }
+            }
+        }
+    },
+    "filestore.backend": "filesystem",
+    "filestore.options": {"location": "/data/files"},
+    "system.secret-key": "{{ sentry_secret_key }}",
+    "mail.backend": "dummy",
+}
+
+# Queue Configuration
+BROKER_URL = "redis://:{{ redis_password }}@{{ redis_host }}:6379"
+
+# Cache Configuration
+SENTRY_CACHE = "sentry.cache.redis.RedisCache"
+
+# Web Server Configuration
+SENTRY_WEB_HOST = "0.0.0.0"
+SENTRY_WEB_PORT = 9000
+
+# Single Organization Mode
+SENTRY_SINGLE_ORGANIZATION = True

@@ -1,0 +1,8 @@
+---
+- hosts: sentry_hosts
+  user: vagrant
+  become: yes
+
+  tasks:
+    - name: Test ping
+      ping:

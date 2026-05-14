@@ -1,0 +1,60 @@
+---
+# =============================================================================
+#  Variables environnement production
+# =============================================================================
+#
+# Chargé automatiquement par Ansible quand un host est dans le groupe `prod`
+# (voir inventory-prod.yml.example).
+#
+# Précédence : group_vars/all.yml < group_vars/prod.yml < host_vars/<host>.yml
+# Les secrets restent dans group_vars/vault.yml (chiffré).
+
+sentry_env: prod
+
+# -----------------------------------------------------------------------------
+# URL publique — DOIT être l'URL HTTPS finale (utilisée dans les emails et
+# intégrations OAuth). Le reverse proxy en amont termine TLS.
+# -----------------------------------------------------------------------------
+sentry_url_prefix: "https://sentry.example.net"
+
+# Bind privé (override par host pour mettre l'IP réelle). Jamais 0.0.0.0 en prod.
+# La valeur par défaut ici sert de filet : si on oublie de la définir par-hôte,
+# le stack n'écoute que sur loopback (le reverse proxy doit alors être colocalisé).
+sentry_bind_address: "127.0.0.1"
+
+# -----------------------------------------------------------------------------
+# Rétention — augmenter en prod si l'espace disque le permet
+# -----------------------------------------------------------------------------
+sentry_event_retention_days: 90
+
+# -----------------------------------------------------------------------------
+# SMTP — activé par défaut en prod (alertes, invitations, password reset)
+# -----------------------------------------------------------------------------
+sentry_smtp_enabled: true
+sentry_smtp_host: "smtp.example.net"
+sentry_smtp_port: 587
+sentry_smtp_user: "sentry@example.net"
+sentry_smtp_use_tls: true
+sentry_smtp_use_ssl: false
+sentry_smtp_from: "sentry@example.net"
+# sentry_smtp_password: -> group_vars/vault.yml
+
+# -----------------------------------------------------------------------------
+# Superuser créé au premier déploiement
+# -----------------------------------------------------------------------------
+sentry_superuser_email: "ops@example.net"
+# sentry_superuser_password: -> group_vars/vault.yml
+
+# -----------------------------------------------------------------------------
+# Backups — rétention plus longue qu'en dev
+# -----------------------------------------------------------------------------
+sentry_backup_enabled: true
+sentry_backup_retention_days: 30
+sentry_backup_cron_hour: "3"
+sentry_backup_cron_minute: "30"
+
+# -----------------------------------------------------------------------------
+# Healthcheck — fréquence du timer systemd (voir roles/sentry/healthcheck.yml)
+# -----------------------------------------------------------------------------
+sentry_healthcheck_enabled: true
+sentry_healthcheck_interval: "5min"

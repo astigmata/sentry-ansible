@@ -1,0 +1,7 @@
+---
+- hosts: sentry_hosts
+  user: vagrant
+  become: yes
+
+  roles:
+    - { role: docker, tags: docker }

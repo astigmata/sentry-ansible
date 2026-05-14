@@ -1,0 +1,26 @@
+---
+extends: default
+
+ignore: |
+  .legacy/
+  .vagrant/
+
+rules:
+  line-length:
+    max: 160
+    level: warning
+  truthy:
+    # 'on' apparaît comme clé top-level dans les workflows GitHub Actions
+    # (YAML 1.1 le résout en True) — l'autoriser évite des warnings inutiles.
+    allowed-values: ['true', 'false', 'yes', 'no', 'on']
+    check-keys: true
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: disable
+  document-start:
+    present: true
+  braces:
+    max-spaces-inside: 1
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true

@@ -1,0 +1,73 @@
+---
+# =============================================================================
+#  Variables globales pour le déploiement Sentry self-hosted
+# =============================================================================
+#
+# Surcharger par environnement via inventory ou group_vars/<group>.yml.
+# Les secrets vont dans group_vars/vault.yml (ansible-vault).
+
+# -----------------------------------------------------------------------------
+# Version Sentry
+# -----------------------------------------------------------------------------
+# Tag du dépôt https://github.com/getsentry/self-hosted/releases
+# Pour upgrader d'une version installée vers une plus récente, préférer
+#   make upgrade-path FROM=<actuelle> TO=<cible> CONFIRM=yes
+# qui respecte les hard stops officiels (24.8.0, 25.5.1).
+sentry_version: "26.4.2"
+sentry_repo_url: "https://github.com/getsentry/self-hosted.git"
+
+# -----------------------------------------------------------------------------
+# Chemins
+# -----------------------------------------------------------------------------
+sentry_user: sentry
+sentry_group: sentry
+sentry_install_dir: /opt/sentry           # clone du dépôt self-hosted
+sentry_state_dir: /var/lib/sentry-deploy  # marqueurs d'idempotence
+sentry_backup_dir: /var/backups/sentry
+
+# -----------------------------------------------------------------------------
+# URL publique
+# -----------------------------------------------------------------------------
+# URL absolue à laquelle Sentry est exposé (utilisé pour les emails, intégrations
+# OAuth, etc.). Le reverse proxy en amont gère TLS — la stack écoute en clair
+# sur 127.0.0.1:9000 par défaut.
+sentry_url_prefix: "http://localhost:9000"
+sentry_bind_address: "127.0.0.1"
+sentry_bind_port: 9000
+
+# -----------------------------------------------------------------------------
+# Rétention des événements (jours)
+# -----------------------------------------------------------------------------
+sentry_event_retention_days: 90
+
+# -----------------------------------------------------------------------------
+# SMTP (mail sortant)
+# -----------------------------------------------------------------------------
+# Si sentry_smtp_enabled=false, mode "dummy" (les emails sont logués).
+sentry_smtp_enabled: false
+sentry_smtp_host: "smtp.example.com"
+sentry_smtp_port: 587
+sentry_smtp_user: ""
+# sentry_smtp_password: défini dans vault.yml
+sentry_smtp_use_tls: true
+sentry_smtp_use_ssl: false
+sentry_smtp_from: "sentry@example.com"
+
+# -----------------------------------------------------------------------------
+# Superuser créé au premier déploiement (idempotent)
+# -----------------------------------------------------------------------------
+sentry_superuser_email: "admin@example.com"
+# sentry_superuser_password: défini dans vault.yml
+
+# -----------------------------------------------------------------------------
+# Backups
+# -----------------------------------------------------------------------------
+sentry_backup_enabled: true
+sentry_backup_retention_days: 14
+sentry_backup_cron_hour: "3"
+sentry_backup_cron_minute: "30"
+
+# -----------------------------------------------------------------------------
+# Docker
+# -----------------------------------------------------------------------------
+docker_compose_command: "docker compose"  # v2 (plugin), pas docker-compose v1

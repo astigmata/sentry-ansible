@@ -1,0 +1,4 @@
+vault_sentry_admin_password: "YourSecurePassword123!"
+vault_sentry_secret_key: ""  # Leave empty for auto-generation
+sentry_event_retention_days: 90
+sentry_admin_email: "admin@yourcompany.com"

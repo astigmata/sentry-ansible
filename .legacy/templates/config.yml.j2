@@ -1,0 +1,41 @@
+# Sentry configuration file
+# See https://develop.sentry.dev/self-hosted/
+
+# Mail server configuration
+mail.backend: 'dummy'  # Use 'smtp' for production
+mail.host: '{{ sentry_mail_host }}'
+mail.port: 25
+mail.username: ''
+mail.password: ''
+mail.use-tls: false
+mail.from: 'sentry@{{ sentry_mail_host }}'
+
+# System settings
+system.admin-email: '{{ sentry_admin_email }}'
+system.url-prefix: 'http://{{ ansible_default_ipv4.address }}:{{ sentry_bind_port }}'
+system.secret-key: '{{ sentry_secret_key }}'
+
+# File uploads
+filestore.backend: 'filesystem'
+filestore.options:
+  location: '/data/files'
+
+# Symbolication
+symbolicator.enabled: true
+symbolicator.options:
+  url: 'http://symbolicator:3021'
+
+# Relay
+relay.static_auth:
+  enabled: false
+
+# Beacon
+beacon.anonymous: true
+
+# Performance Monitoring
+performance.issues.all_detectors.enabled: true
+performance.issues.consecutive_db_min_time_saved_ms: 100
+performance.issues.file_io_on_main_thread_min_time_saved_ms: 50
+performance.issues.n_plus_one_db_min_time_saved_ms: 100
+performance.issues.n_plus_one_db_count_threshold: 5
+performance.issues.slow_db_query_duration_threshold: 1000

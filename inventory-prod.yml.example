@@ -1,0 +1,27 @@
+---
+# =============================================================================
+#  Inventaire production — modèle à copier en inventory-prod.yml puis adapter.
+# =============================================================================
+#
+# Usage :
+#     cp inventory-prod.yml.example inventory-prod.yml
+#     # éditer hostname, ansible_user, IP privée
+#     make install INVENTORY=inventory-prod.yml
+#
+# Les variables d'environnement (URL publique, retention, SMTP, ...) sont
+# dans group_vars/prod.yml — ne pas les redupliquer ici.
+# Les secrets restent dans group_vars/vault.yml (chiffré ansible-vault).
+
+all:
+  children:
+    sentry:
+      children:
+        prod:
+          hosts:
+            sentry-prod-01.example.net:
+              # Compte de déploiement (doit avoir sudo NOPASSWD ou become_pass dans le vault)
+              ansible_user: deploy
+              # ansible_ssh_private_key_file: ~/.ssh/id_ed25519_sentry
+              # IP privée écoutée par le stack — le reverse proxy (nginx/Traefik)
+              # pointe ici. Garder strict (jamais 0.0.0.0 en prod).
+              sentry_bind_address: "10.0.0.5"

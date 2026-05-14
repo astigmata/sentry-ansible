@@ -1,0 +1,139 @@
+#!/bin/bash
+{{ ansible_managed | comment }}
+#
+# Sauvegarde quotidienne de Sentry self-hosted, dans un dossier daté :
+#
+#   * sentry-export.json   - export structuré (orgs/users/projects/teams)
+#                            via `sentry export global`, portable entre
+#                            versions Sentry — c'est la sauvegarde
+#                            primaire à utiliser en cas de restore.
+#   * postgres.dump.gz     - dump Postgres brut (pg_dump -Fc), filet de
+#                            sécurité de bas niveau.
+#   * clickhouse.tar.gz    - tar du volume ClickHouse à chaud. Les events
+#                            sont monitoring data, l'incohérence éventuelle
+#                            sur les écritures en cours est acceptable.
+#                            Pour zéro perte, prendre un snapshot VM ou
+#                            stopper la stack avant.
+#   * sentry-data.tar.gz   - volume "sentry-data" (uploads avatars, etc.),
+#                            non régénérable depuis les autres dumps.
+#   * MANIFEST             - métadonnées (version, tailles).
+#
+# Rétention: {{ sentry_backup_retention_days }} jours.
+
+set -euo pipefail
+
+BACKUP_DIR="{{ sentry_backup_dir }}"
+INSTALL_DIR="{{ sentry_install_dir }}"
+DC="{{ docker_compose_command }} --env-file {{ sentry_install_dir }}/.env.custom"
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+TODAY_DIR="${BACKUP_DIR}/${TS}"
+TMP_DIR="${BACKUP_DIR}/.in-progress-${TS}"
+RETENTION_DAYS={{ sentry_backup_retention_days }}
+
+log() { echo "[$(date -u +%FT%TZ)] $*"; }
+
+cleanup_failed() {
+    # En cas de succès, TMP_DIR a été renommé en TODAY_DIR; le test échoue,
+    # ce qui sous bash trap EXIT propage exit=1. On force un return 0
+    # explicite pour ne pas polluer l'exit code du script.
+    if [[ -d "${TMP_DIR}" ]]; then
+        rm -rf "${TMP_DIR}"
+    fi
+    return 0
+}
+trap cleanup_failed EXIT
+
+cleanup_old() {
+    log "Cleaning backups older than ${RETENTION_DAYS}d in ${BACKUP_DIR}"
+    find "${BACKUP_DIR}" -mindepth 1 -maxdepth 1 -type d -name '????????T??????Z' \
+        -mtime "+${RETENTION_DAYS}" -print -exec rm -rf {} +
+}
+
+main() {
+    mkdir -p "${TMP_DIR}"
+    cd "${INSTALL_DIR}"
+
+    log "=== Sentry backup start (${TS}) ==="
+
+    # ---- Sentry export (structured data, version-portable) ---------------
+    log "Running sentry export global..."
+    ${DC} exec -T web \
+        sentry export global --silent /tmp/sentry-export.json
+    ${DC} exec -T web cat /tmp/sentry-export.json \
+        | gzip -1 > "${TMP_DIR}/sentry-export.json.gz"
+    ${DC} exec -T web rm -f /tmp/sentry-export.json || true
+
+    # ---- Postgres dump brut (filet de sécurité) --------------------------
+    log "Dumping Postgres..."
+    ${DC} exec -T postgres \
+        pg_dump -U postgres -Fc postgres \
+        | gzip -1 > "${TMP_DIR}/postgres.dump.gz"
+
+    # ---- ClickHouse: tar volume à chaud ---------------------------------
+    log "Snapshotting clickhouse volume..."
+    docker run --rm \
+        -v sentry-clickhouse:/data:ro \
+        -v "${TMP_DIR}":/backup \
+        debian:bookworm-slim \
+        tar -C /data -czf /backup/clickhouse.tar.gz . 2>/dev/null
+
+    # ---- Volume sentry-data ---------------------------------------------
+    log "Snapshotting sentry-data volume..."
+    docker run --rm \
+        -v sentry-data:/data:ro \
+        -v "${TMP_DIR}":/backup \
+        debian:bookworm-slim \
+        tar -C /data -czf /backup/sentry-data.tar.gz . 2>/dev/null
+
+    # ---- Compteurs (pour affichage au restore) ---------------------------
+    log "Computing object counts..."
+    # Comptes structurés depuis l'export JSON: 1 entrée = 1 ligne JSON
+    # contenant `"model": "sentry.<X>"`. grep -c sur le flux décompressé
+    # suffit, pas besoin de jq sur l'hôte.
+    count_model() {
+        gunzip -c "${TMP_DIR}/sentry-export.json.gz" \
+            | grep -c "\"model\": \"sentry.$1\"" \
+            || true
+    }
+    USERS=$(count_model user)
+    ORGS=$(count_model organization)
+    TEAMS=$(count_model team)
+    PROJECTS=$(count_model project)
+    RULES=$(count_model rule)
+
+    # Compteurs ClickHouse (events ingérés)
+    ch_count() {
+        ${DC} exec -T clickhouse clickhouse-client \
+            --query "SELECT count() FROM default.$1" 2>/dev/null \
+            || echo "?"
+    }
+    EVENTS_ERRORS=$(ch_count errors_local)
+    EVENTS_TRANSACTIONS=$(ch_count transactions_local)
+
+    # ---- Manifest --------------------------------------------------------
+    {
+        echo "timestamp=${TS}"
+        echo "sentry_version=$(cat {{ sentry_version_marker }} 2>/dev/null || echo unknown)"
+        echo ""
+        echo "[counts]"
+        echo "users=${USERS}"
+        echo "organizations=${ORGS}"
+        echo "teams=${TEAMS}"
+        echo "projects=${PROJECTS}"
+        echo "rules=${RULES}"
+        echo "events_errors=${EVENTS_ERRORS}"
+        echo "events_transactions=${EVENTS_TRANSACTIONS}"
+        echo ""
+        echo "[files]"
+        ls -lh "${TMP_DIR}" | tail -n +2
+    } > "${TMP_DIR}/MANIFEST"
+
+    # Promotion atomique: tout est OK -> on renomme en dossier final.
+    mv "${TMP_DIR}" "${TODAY_DIR}"
+    log "Backup written to ${TODAY_DIR}"
+
+    cleanup_old
+    log "=== Sentry backup OK ==="
+}
+
+main "$@"

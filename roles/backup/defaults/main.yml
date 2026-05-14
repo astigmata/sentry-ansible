@@ -1,0 +1,4 @@
+---
+sentry_backup_script: /usr/local/sbin/sentry-backup.sh
+sentry_restore_script: /usr/local/sbin/sentry-restore.sh
+sentry_backup_logfile: /var/log/sentry-backup.log

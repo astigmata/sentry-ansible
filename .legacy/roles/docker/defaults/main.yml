@@ -1,0 +1,39 @@
+---
+
+# Edition can be one of: 'ce' (Community Edition) or 'ee' (Enterprise Edition).
+docker_edition: 'ce'
+docker_package: "docker-{{ docker_edition }}"
+docker_package_state: present
+
+# Service options.
+docker_service_state: started
+docker_service_enabled: true
+docker_restart_handler_state: restarted
+
+# Docker repo URL.
+docker_repo_url: https://download.docker.com/linux
+
+# Used only for Debian/Ubuntu. Switch 'stable' to 'nightly' if needed.
+docker_apt_release_channel: stable
+docker_apt_arch: amd64
+docker_apt_repository: "deb [arch={{ docker_apt_arch }}] {{ docker_repo_url }}/{{ ansible_distribution | lower }} {{ ansible_distribution_release }} {{ docker_apt_release_channel }}"
+docker_apt_ignore_key_error: true
+docker_apt_gpg_key: "{{ docker_repo_url }}/{{ ansible_distribution | lower }}/gpg"
+
+# Docker daemon options as a dict
+docker_daemon_options:
+   storage-driver: overlay2
+   log-level: info
+   log-driver: "json-file"
+   log-opts:
+     max-size: "1g"
+     max-file: "5"
+   data-root: /home/docker
+   bip: 10.10.10.1/24
+   hosts:
+     - "tcp://127.0.0.1:2375"
+     - "unix:///var/run/docker.sock"
+   default-address-pools:
+     - "scope": "local"
+       "base": "10.10.0.0/16"
+       "size": 24   

@@ -1,0 +1,64 @@
+---
+# Healthcheck systemd : oneshot service + timer qui curl /_health/.
+# - Si la sonde échoue, `systemctl is-failed sentry-healthcheck.service` retourne
+#   "failed", ce qui permet à un monitoring externe (Datadog systemd, node_exporter
+#   textfile, etc.) de remonter l'alerte sans dépendance applicative.
+
+- name: Install sentry-healthcheck.sh
+  ansible.builtin.template:
+    src: sentry-healthcheck.sh.j2
+    dest: "{{ sentry_healthcheck_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install sentry-healthcheck.service unit
+  ansible.builtin.template:
+    src: sentry-healthcheck.service.j2
+    dest: /etc/systemd/system/sentry-healthcheck.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload systemd
+
+- name: Install sentry-healthcheck.timer unit
+  ansible.builtin.template:
+    src: sentry-healthcheck.timer.j2
+    dest: /etc/systemd/system/sentry-healthcheck.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: reload systemd
+
+- name: Ensure healthcheck log file exists with restrictive perms
+  ansible.builtin.file:
+    path: "{{ sentry_healthcheck_logfile }}"
+    state: touch
+    owner: root
+    group: root
+    mode: "0640"
+    modification_time: preserve
+    access_time: preserve
+
+- name: Logrotate config for healthcheck log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/sentry-healthcheck
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      {{ sentry_healthcheck_logfile }} {
+          weekly
+          rotate 4
+          compress
+          missingok
+          notifempty
+          copytruncate
+      }
+
+- name: Enable and start sentry-healthcheck.timer
+  ansible.builtin.systemd:
+    name: sentry-healthcheck.timer
+    enabled: true
+    state: started
+    daemon_reload: true

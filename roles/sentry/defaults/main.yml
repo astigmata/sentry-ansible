@@ -1,0 +1,24 @@
+---
+# Marqueurs internes — pas à modifier en temps normal.
+sentry_version_marker: "{{ sentry_state_dir }}/installed_version"
+sentry_superuser_marker: "{{ sentry_state_dir }}/superuser_created"
+sentry_install_script: "{{ sentry_install_dir }}/install.sh"
+
+# Flags passés à install.sh:
+#   --skip-commit-check      : on est sur un tag, pas de remote tracking
+#   --no-report-self-hosted-issues : pas de phone-home automatique
+#   --skip-user-prompt       : non-interactif
+#   --skip-user-creation     : la création du superuser est gérée par Ansible
+sentry_install_flags:
+  - --skip-commit-check
+  - --no-report-self-hosted-issues
+  - --skip-user-prompt
+  - --skip-user-creation
+
+# Healthcheck — timer systemd qui curl /_health/ régulièrement.
+# Surchargeable via group_vars/<env>.yml.
+sentry_healthcheck_enabled: true
+sentry_healthcheck_interval: "5min"
+sentry_healthcheck_timeout_seconds: 10
+sentry_healthcheck_script: /usr/local/sbin/sentry-healthcheck.sh
+sentry_healthcheck_logfile: /var/log/sentry-healthcheck.log

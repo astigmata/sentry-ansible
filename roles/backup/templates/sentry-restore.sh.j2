@@ -1,0 +1,189 @@
+#!/bin/bash
+{{ ansible_managed | comment }}
+#
+# Restauration d'une sauvegarde Sentry self-hosted produite par
+# sentry-backup.sh.
+#
+# Usage:
+#   sentry-restore.sh <backup-dir> [--yes]
+#
+# Restaure:
+#   * sentry-postgres   <- postgres.dump.gz  (pg_restore)
+#   * sentry-clickhouse <- clickhouse.tar.gz (tar du volume)
+#   * sentry-data       <- sentry-data.tar.gz
+#
+# Les volumes "régénérables" (kafka, redis, symbolicator-caches) sont
+# laissés tels quels — la stack les reconstruit au démarrage.
+#
+# Cette opération est DESTRUCTIVE: les volumes ci-dessus sont effacés
+# avant restore. Une confirmation interactive est demandée sauf si --yes.
+
+set -euo pipefail
+
+INSTALL_DIR="{{ sentry_install_dir }}"
+DC="{{ docker_compose_command }} --env-file {{ sentry_install_dir }}/.env.custom"
+VOLUMES_RESTORED=(sentry-postgres sentry-clickhouse sentry-data)
+REQUIRED_FILES=(postgres.dump.gz clickhouse.tar.gz sentry-data.tar.gz)
+
+log() { echo "[$(date -u +%FT%TZ)] $*" >&2; }
+die() { echo "ERROR: $*" >&2 ; exit 1; }
+
+usage() {
+    cat >&2 <<EOF
+Usage: $0 <backup-dir> [--yes]
+  <backup-dir>  ex: /var/backups/sentry/20260512T123048Z
+  --yes, -y     skip interactive confirmation
+
+WARNING: restoring erases the current Sentry state (postgres/clickhouse/uploads).
+EOF
+    exit 1
+}
+
+[[ $# -lt 1 ]] && usage
+[[ $EUID -eq 0 ]] || die "must run as root (uses systemctl + docker)"
+
+BACKUP_PATH=""
+SKIP_CONFIRM=0
+for arg in "$@"; do
+    case "$arg" in
+        --yes|-y) SKIP_CONFIRM=1 ;;
+        --help|-h) usage ;;
+        -*) die "unknown flag: $arg" ;;
+        *) [[ -z "$BACKUP_PATH" ]] || die "extra argument: $arg" ; BACKUP_PATH="$arg" ;;
+    esac
+done
+
+[[ -n "$BACKUP_PATH" ]] || usage
+[[ -d "$BACKUP_PATH" ]] || die "not a directory: $BACKUP_PATH"
+
+for f in "${REQUIRED_FILES[@]}"; do
+    [[ -f "$BACKUP_PATH/$f" ]] || die "missing $f in $BACKUP_PATH"
+done
+
+# Petit utilitaire pour piocher une valeur dans la section [counts] du MANIFEST
+manifest_get() {
+    awk -F= -v k="$1" '/^\[counts\]/{in_counts=1; next} /^\[/{in_counts=0} in_counts && $1==k {print $2; exit}' \
+        "$BACKUP_PATH/MANIFEST" 2>/dev/null
+}
+
+format_counts() {
+    local users orgs teams projects rules errs txs
+    users=$(manifest_get users)
+    orgs=$(manifest_get organizations)
+    teams=$(manifest_get teams)
+    projects=$(manifest_get projects)
+    rules=$(manifest_get rules)
+    errs=$(manifest_get events_errors)
+    txs=$(manifest_get events_transactions)
+    if [[ -z "$users$orgs$projects" ]]; then
+        echo "(no [counts] section in MANIFEST — older backup format)"
+        return
+    fi
+    printf "  %s organization(s), %s team(s), %s project(s)\n" "${orgs:-?}" "${teams:-?}" "${projects:-?}"
+    printf "  %s user(s), %s alert rule(s)\n" "${users:-?}" "${rules:-?}"
+    printf "  %s error event(s), %s transaction event(s)\n" "${errs:-?}" "${txs:-?}"
+}
+
+# Plan + confirmation
+cat <<EOF
+==============================================================================
+ SENTRY RESTORE PLAN
+==============================================================================
+Source: $BACKUP_PATH
+Timestamp: $(grep '^timestamp=' "$BACKUP_PATH/MANIFEST" 2>/dev/null | cut -d= -f2 || echo unknown)
+Sentry version backed up: $(grep '^sentry_version=' "$BACKUP_PATH/MANIFEST" 2>/dev/null | cut -d= -f2 || echo unknown)
+
+Contents to restore:
+$(format_counts)
+
+Steps:
+  1. systemctl stop sentry
+  2. docker compose down  (removes containers, keeps volumes for now)
+  3. DELETE docker volumes: ${VOLUMES_RESTORED[*]}
+  4. Re-create empty volumes
+  5. Extract clickhouse.tar.gz and sentry-data.tar.gz into their volumes
+  6. Start a temporary postgres container, run pg_restore from postgres.dump.gz
+  7. systemctl start sentry
+
+THIS WILL DESTROY THE CURRENT SENTRY STATE.
+==============================================================================
+EOF
+
+if [[ $SKIP_CONFIRM -ne 1 ]]; then
+    read -rp "Type exactly 'RESTORE' to proceed: " confirm
+    [[ "$confirm" == "RESTORE" ]] || die "aborted by user"
+fi
+
+cd "$INSTALL_DIR"
+
+log "Stopping sentry service..."
+systemctl stop sentry || true
+
+log "Bringing the compose project down..."
+# --volumes=false: nous gérons explicitement la suppression des volumes plus
+# bas pour pouvoir restaurer sélectivement.
+$DC down --remove-orphans
+
+log "Recreating target volumes..."
+for v in "${VOLUMES_RESTORED[@]}"; do
+    docker volume rm -f "$v" >/dev/null 2>&1 || true
+    docker volume create "$v" >/dev/null
+done
+
+log "Restoring sentry-clickhouse..."
+docker run --rm \
+    -v sentry-clickhouse:/data \
+    -v "$BACKUP_PATH:/backup:ro" \
+    debian:bookworm-slim \
+    tar -C /data -xzf /backup/clickhouse.tar.gz
+
+log "Restoring sentry-data..."
+docker run --rm \
+    -v sentry-data:/data \
+    -v "$BACKUP_PATH:/backup:ro" \
+    debian:bookworm-slim \
+    tar -C /data -xzf /backup/sentry-data.tar.gz
+
+log "Starting postgres alone for pg_restore..."
+$DC up -d postgres
+
+log "Waiting for postgres to be ready..."
+for i in $(seq 1 90); do
+    if $DC exec -T postgres pg_isready -U postgres >/dev/null 2>&1; then
+        break
+    fi
+    sleep 2
+    [[ $i -eq 90 ]] && die "postgres did not become ready in 180s"
+done
+
+log "Copying dump into the postgres container..."
+# pg_restore en mode parallèle (-j) refuse stdin. On copie d'abord le dump
+# (déjà gzippé) dans le container puis on lance pg_restore avec parallélisme
+# depuis ce fichier seekable.
+container_id=$($DC ps -q postgres)
+docker cp "$BACKUP_PATH/postgres.dump.gz" "$container_id:/tmp/sentry-restore.dump.gz"
+$DC exec -T postgres sh -c "gunzip -f /tmp/sentry-restore.dump.gz"
+
+log "Running pg_restore..."
+# --clean / --if-exists: idempotent même si la DB n'est pas vierge
+# --no-owner / --no-privileges: on ignore les owners/grants d'origine
+# -j 2: parallélisation modérée (possible car on lit depuis un fichier)
+if ! $DC exec -T postgres \
+        pg_restore -U postgres -d postgres \
+        --clean --if-exists \
+        --no-owner --no-privileges \
+        -j 2 /tmp/sentry-restore.dump ; then
+    log "pg_restore returned non-zero. Some errors during DROP/clean are usually safe."
+    log "Inspect the output above; if migrations are missing run:"
+    log "  cd $INSTALL_DIR && $DC run --rm web upgrade --noinput"
+fi
+
+$DC exec -T postgres rm -f /tmp/sentry-restore.dump
+
+log "Stopping temporary postgres..."
+$DC down
+
+log "Starting full sentry stack via systemd..."
+systemctl start sentry
+
+log "Restore complete. Verify by hitting the UI; run 'docker compose ps' in $INSTALL_DIR if anything looks off."

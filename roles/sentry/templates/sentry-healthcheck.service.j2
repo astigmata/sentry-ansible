@@ -1,0 +1,12 @@
+{{ ansible_managed | comment }}
+[Unit]
+Description=Sentry healthcheck (curl /_health/)
+After=sentry.service
+Requires=sentry.service
+
+[Service]
+Type=oneshot
+ExecStart={{ sentry_healthcheck_script }}
+# On évite que le check tienne le system journal s'il s'enchaîne trop souvent.
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,14 @@
+{{ ansible_managed | comment }}
+# sentry.conf.py — généré par Ansible.
+#
+# Contenu upstream verbatim (sentry/sentry.conf.example.py {{ sentry_version }})
+# avec injection en fin de fichier de SECRET_KEY (cf. tasks/configure.yml pour
+# l'explication du contournement).
+
+{{ upstream_conf_py_content }}
+
+# ============================================================================
+# Section ANSIBLE — override SECRET_KEY après l'import upstream pour qu'elle
+# soit visible dès le bootstrap Django (avant bootstrap_options).
+# ============================================================================
+SECRET_KEY = {{ sentry_secret_key | to_json }}

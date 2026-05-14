@@ -1,0 +1,1 @@
+/vagrant/run_deploy.sh: line 3: 148347 Killed                  /opt/ansible-venv/bin/ansible-playbook deploy_sentry.yml -i inventory -e env=prod

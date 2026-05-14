@@ -1,0 +1,48 @@
+---
+# =============================================================================
+#  Secrets — à chiffrer avec ansible-vault
+# =============================================================================
+#
+# Copier ce fichier en `vault.yml`, remplir les valeurs puis chiffrer :
+#
+#     cp group_vars/vault.yml.example group_vars/vault.yml
+#     # éditer les valeurs (voir commandes openssl ci-dessous)
+#     ansible-vault encrypt group_vars/vault.yml
+#
+# Rejouer :
+#     ansible-playbook playbook.yml --ask-vault-pass
+# ou via fichier (mot de passe vault en clair, accès 0600) :
+#     echo "MotDePasseVault" > ~/.vault_pass && chmod 600 ~/.vault_pass
+#     ansible-playbook playbook.yml --vault-password-file ~/.vault_pass
+#
+# Le playbook refuse de partir si une de ces valeurs vaut encore CHANGE_ME_*
+# ou si elles n'ont pas la longueur minimale attendue. En prod
+# (sentry_env=prod) il refuse également si group_vars/vault.yml n'est pas
+# chiffré ansible-vault.
+
+# -----------------------------------------------------------------------------
+# Clé secrète Sentry — signe sessions, tokens et URLs signées.
+# Générer :  openssl rand -hex 32
+# Une fois renseignée, NE PAS LA CHANGER après le premier déploiement
+# (sinon toutes les sessions et tokens actifs sont invalidés).
+# -----------------------------------------------------------------------------
+sentry_secret_key: "CHANGE_ME_openssl_rand_hex_32"
+
+# -----------------------------------------------------------------------------
+# Mot de passe du compte admin créé au premier déploiement.
+# Générer :  openssl rand -base64 24
+# -----------------------------------------------------------------------------
+sentry_superuser_password: "CHANGE_ME_strong_password_min_12_chars"
+
+# -----------------------------------------------------------------------------
+# Mot de passe SMTP. Laisser vide si sentry_smtp_enabled=false.
+# Si sentry_smtp_enabled=true (cas prod par défaut), cette valeur DOIT être
+# renseignée — un assert du playbook le vérifie.
+# -----------------------------------------------------------------------------
+sentry_smtp_password: ""
+
+# -----------------------------------------------------------------------------
+# Mot de passe sudo de l'utilisateur de déploiement
+# (uniquement si pas de NOPASSWD configuré côté serveur).
+# -----------------------------------------------------------------------------
+# ansible_become_pass: "..."

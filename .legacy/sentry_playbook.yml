@@ -1,0 +1,81 @@
+---
+- hosts: all
+  become: yes
+
+  vars:
+    ansible_user: vagrant
+    sentry_base_path: "/home/{{ ansible_user }}/{{ product_name }}"
+    sentry_mail_host: "toto.mail.com"
+    sentry_version: "24.11.1"
+    product_name: sentry
+    sentry_admin_mail: "toto@gmail.com"
+    sentry_admin_pwd: "MyP@$$w0rd34"
+
+  tasks:
+    - name: Create sentry application directory
+      file:
+        path: "{{ sentry_base_path }}"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: '0755'
+
+    - name: Clone sentry onpremise repository
+      git:
+        repo: https://github.com/getsentry/onpremise.git
+        dest: "{{ sentry_base_path }}"
+        version: "{{ sentry_version }}"
+        force: yes
+      notify: restart sentry
+
+    - name: Install sentry
+      shell: |
+        SENTRY_IMAGE=getsentry/sentry:{{ sentry_version }} ./install.sh \
+          --skip-user-creation \
+          --no-report-self-hosted-issues
+      args:
+        chdir: "{{ sentry_base_path }}"
+        creates: "{{ sentry_base_path }}/.installed"
+      notify: restart sentry
+
+    - name: Mark installation as complete
+      file:
+        path: "{{ sentry_base_path }}/.installed"
+        state: touch
+
+    - name: Configure SMTP settings
+      lineinfile:
+        path: "{{ sentry_base_path }}/.env"
+        regexp: '^SENTRY_MAIL_HOST='
+        line: "SENTRY_MAIL_HOST='{{ sentry_mail_host }}'"
+      notify: restart sentry
+
+    - name: Start sentry services
+      community.docker.docker_compose_v2:
+        project_src: "{{ sentry_base_path }}"
+        state: present
+      register: sentry_compose
+
+    - name: Create admin user
+      shell: |
+        docker compose run --rm web createuser \
+          --force-update \
+          --superuser \
+          --email {{ sentry_admin_mail }} \
+          --password {{ sentry_admin_pwd }}
+      args:
+        chdir: "{{ sentry_base_path }}"
+        creates: "{{ sentry_base_path }}/.admin_created"
+      when: sentry_compose.changed
+
+    - name: Mark admin user as created
+      file:
+        path: "{{ sentry_base_path }}/.admin_created"
+        state: touch
+      when: sentry_compose.changed
+
+  handlers:
+    - name: restart sentry
+      community.docker.docker_compose_v2:
+        project_src: "{{ sentry_base_path }}"
+        state: restarted

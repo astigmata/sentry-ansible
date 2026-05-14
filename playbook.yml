@@ -1,0 +1,111 @@
+---
+- name: Deploy / upgrade Sentry self-hosted
+  hosts: sentry
+  become: true
+  gather_facts: true
+
+  vars_files:
+    - group_vars/vault.yml
+
+  pre_tasks:
+    - name: Assert OS is Debian
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.os_family == "Debian"
+        fail_msg: >-
+          Ce playbook ne supporte que Debian (détecté: {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}).
+
+    - name: Assert mandatory secrets are set and not default placeholders
+      ansible.builtin.assert:
+        that:
+          - sentry_secret_key | default('') | length >= 32
+          - not (sentry_secret_key | default('')) is match('CHANGE_ME')
+          - sentry_superuser_password | default('') | length >= 12
+          - not (sentry_superuser_password | default('')) is match('CHANGE_ME')
+        fail_msg: >-
+          Secrets manquants ou laissés à la valeur d'exemple dans group_vars/vault.yml :
+          - sentry_secret_key doit faire >= 32 caractères (openssl rand -hex 32)
+          - sentry_superuser_password doit faire >= 12 caractères
+          - aucun ne doit commencer par CHANGE_ME.
+
+    - name: Assert SMTP secret is set when SMTP is enabled
+      ansible.builtin.assert:
+        that:
+          - sentry_smtp_password | default('') | length > 0
+          - sentry_smtp_host | default('') | length > 0
+          - not (sentry_smtp_host | default('')) is search('example\.(com|net|org)$')
+        fail_msg: >-
+          sentry_smtp_enabled=true mais sentry_smtp_password est vide ou
+          sentry_smtp_host est encore une valeur d'exemple (example.com/net/org).
+          Renseigner les valeurs réelles dans group_vars/vault.yml et
+          group_vars/<env>.yml.
+      when: sentry_smtp_enabled | bool
+
+    - name: Production-specific asserts
+      # En prod (sentry_env=prod), on durcit : l'URL doit être en HTTPS, on
+      # interdit les valeurs example.*, on n'autorise jamais le bind 0.0.0.0,
+      # et on exige que vault.yml soit chiffré.
+      when: sentry_env | default('') == 'prod'
+      block:
+        - name: Assert URL prefix is HTTPS in prod
+          ansible.builtin.assert:
+            that:
+              - sentry_url_prefix is match('^https://')
+              - not sentry_url_prefix is search('example\.(com|net|org)')
+            fail_msg: >-
+              En prod, sentry_url_prefix doit pointer vers le domaine public
+              réel en HTTPS (pas example.* ni http://). Valeur actuelle:
+              {{ sentry_url_prefix }}
+
+        - name: Assert bind address is not 0.0.0.0 in prod
+          ansible.builtin.assert:
+            that:
+              - sentry_bind_address != '0.0.0.0'
+            fail_msg: >-
+              En prod, sentry_bind_address ne doit pas être 0.0.0.0. Le stack
+              doit écouter sur loopback ou sur une IP privée derrière le
+              reverse proxy.
+
+        - name: Assert superuser email is not the example default
+          ansible.builtin.assert:
+            that:
+              - not (sentry_superuser_email | default('')) is search('@example\.(com|net|org)$')
+            fail_msg: >-
+              En prod, sentry_superuser_email ne doit pas pointer vers un
+              domaine example.*. Renseigner l'email opérationnel réel.
+
+        - name: Stat group_vars/vault.yml
+          ansible.builtin.stat:
+            path: "{{ playbook_dir }}/group_vars/vault.yml"
+          register: sentry_vault_stat
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        - name: Read first line of vault.yml to verify encryption
+          ansible.builtin.slurp:
+            src: "{{ playbook_dir }}/group_vars/vault.yml"
+          register: sentry_vault_head
+          delegate_to: localhost
+          become: false
+          run_once: true
+          when: sentry_vault_stat.stat.exists
+
+        - name: Assert vault.yml is encrypted in prod
+          ansible.builtin.assert:
+            that:
+              - sentry_vault_stat.stat.exists
+              - (sentry_vault_head.content | b64decode).startswith('$ANSIBLE_VAULT')
+            fail_msg: >-
+              En prod, group_vars/vault.yml doit être chiffré avec
+              ansible-vault. Lancer :  ansible-vault encrypt group_vars/vault.yml
+          run_once: true
+
+  roles:
+    - role: docker
+      tags: [docker]
+    - role: sentry
+      tags: [sentry]
+    - role: backup
+      when: sentry_backup_enabled | bool
+      tags: [backup]

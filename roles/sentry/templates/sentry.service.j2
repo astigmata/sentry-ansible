@@ -1,0 +1,28 @@
+{{ ansible_managed | comment }}
+[Unit]
+Description=Sentry self-hosted (docker compose stack)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory={{ sentry_install_dir }}
+# COMPOSE_HTTP_TIMEOUT: certaines images sont lourdes au démarrage initial.
+Environment=COMPOSE_HTTP_TIMEOUT=180
+# --env-file: on superpose .env (livré par self-hosted) puis nos overrides.
+# --wait n'est pas utilisable ici: certains containers one-shot du stack
+# self-hosted (geoipupdate sans licence MaxMind, etc.) terminent avec un
+# exit-code != 0 et --wait l'interprète comme un échec global même quand
+# tout le reste est healthy. La validation fonctionnelle est faite par
+# Ansible en aval (task "Verify Sentry web is fully ready" + uri retries).
+ExecStart={{ docker_compose_command }} --env-file .env.custom up -d --remove-orphans
+ExecStop={{ docker_compose_command }} --env-file .env.custom down
+TimeoutStartSec=900
+TimeoutStopSec=300
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

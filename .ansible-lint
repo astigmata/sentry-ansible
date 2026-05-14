@@ -1,0 +1,33 @@
+---
+profile: production
+
+exclude_paths:
+  - .legacy/
+  - .vagrant/
+  - .github/
+
+# Le playbook gère son vault via --ask-vault-pass / --vault-password-file ;
+# pas de raison de mettre vault.yml.example sous lint.
+mock_modules: []
+mock_roles: []
+
+skip_list:
+  # Les templates utilisent jinja2 complexe pour gérer .env upstream → trop bruyant.
+  - jinja[spacing]
+  # On utilise volontairement command: pour install.sh (script externe).
+  - command-instead-of-shell
+  # ansible.builtin.cron sans state= déprécié -> on a state: implicite present partout.
+  - no-changed-when
+  # Convention du projet : tout est préfixé sentry_* (y compris dans roles/backup/
+  # et registers). Casser cette convention en faveur de backup_* / sentry_*
+  # local au rôle rendrait le code moins lisible.
+  - var-naming[no-role-prefix]
+  # Handlers en minuscule = convention historique du repo, intentionnel.
+  - name[casing]
+  # Inventory line longue (ssh_args) et apt_repository line longue : valeurs
+  # template inévitables, déjà signalées en warning par yamllint.
+  - yaml[line-length]
+
+warn_list:
+  - experimental
+  - role-name

@@ -1,0 +1,44 @@
+---
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  lint:
+    name: yamllint + ansible-lint + syntax-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install lint toolchain
+        run: |
+          python -m pip install --upgrade pip
+          pip install "ansible-core>=2.16" "ansible-lint>=24" "yamllint>=1.35"
+
+      - name: Install required Ansible collections
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: yamllint
+        run: yamllint .
+
+      - name: ansible-lint
+        run: ansible-lint
+
+      - name: ansible-playbook --syntax-check
+        # Le playbook a des asserts sur secrets ; on injecte des valeurs factices
+        # juste pour passer la phase de chargement.
+        run: |
+          ansible-playbook playbook.yml --syntax-check \
+            -e sentry_secret_key=$(printf '%032d' 0) \
+            -e sentry_superuser_password=xxxxxxxxxxxx \
+            -e sentry_smtp_password=x

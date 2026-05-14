@@ -1,0 +1,28 @@
+# Secrets — vault.yml doit être chiffré ansible-vault.
+# Tant qu'on ne distingue pas chiffré/non-chiffré côté git, on l'exclut.
+# Pour le partager dans le repo, le chiffrer d'abord (ansible-vault encrypt)
+# puis le forcer (git add -f group_vars/vault.yml).
+group_vars/vault.yml
+.vault_pass
+*.vault_pass
+
+# Inventaire prod réel (contient hostnames/IPs internes) — seul le modèle
+# .example est versionné.
+inventory-prod.yml
+
+# Vagrant
+.vagrant/
+
+# Ansible runtime
+.ansible/
+*.retry
+
+# Outils locaux
+.claude/
+
+# Éditeurs / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~

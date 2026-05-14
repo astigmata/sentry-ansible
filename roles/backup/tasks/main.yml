@@ -1,0 +1,48 @@
+---
+- name: Ensure backup directory exists
+  ansible.builtin.file:
+    path: "{{ sentry_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install sentry-backup.sh
+  ansible.builtin.template:
+    src: sentry-backup.sh.j2
+    dest: "{{ sentry_backup_script }}"
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install sentry-restore.sh
+  ansible.builtin.template:
+    src: sentry-restore.sh.j2
+    dest: "{{ sentry_restore_script }}"
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Schedule daily backup
+  ansible.builtin.cron:
+    name: sentry-backup
+    user: root
+    job: "{{ sentry_backup_script }} >> {{ sentry_backup_logfile }} 2>&1"
+    hour: "{{ sentry_backup_cron_hour }}"
+    minute: "{{ sentry_backup_cron_minute }}"
+
+- name: Logrotate config for backup log
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/sentry-backup
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      {{ sentry_backup_logfile }} {
+          weekly
+          rotate 8
+          compress
+          missingok
+          notifempty
+          copytruncate
+      }

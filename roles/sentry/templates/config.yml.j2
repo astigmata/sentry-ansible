@@ -1,0 +1,50 @@
+{{ ansible_managed | comment }}
+# config.yml — généré par Ansible, surcharges chargées par Sentry au démarrage.
+# Référence: sentry/config.example.yml dans getsentry/self-hosted {{ sentry_version }}
+
+###############
+# General
+###############
+
+system.url-prefix: '{{ sentry_url_prefix }}'
+system.internal-url-prefix: 'http://web:9000'
+system.admin-email: '{{ sentry_superuser_email }}'
+system.event-retention-days: {{ sentry_event_retention_days }}
+system.secret-key: '{{ sentry_secret_key }}'
+
+###############
+# Symbolicator (debug symbols pour stacktraces natives)
+###############
+
+symbolicator.enabled: true
+symbolicator.options:
+  url: "http://symbolicator:3021"
+
+transaction-events.force-disable-internal-project: true
+
+###############
+# Mail
+###############
+{% if sentry_smtp_enabled %}
+mail.backend: 'smtp'
+mail.host: '{{ sentry_smtp_host }}'
+mail.port: {{ sentry_smtp_port }}
+mail.username: '{{ sentry_smtp_user }}'
+mail.password: '{{ sentry_smtp_password }}'
+mail.use-tls: {{ sentry_smtp_use_tls | lower }}
+mail.use-ssl: {{ sentry_smtp_use_ssl | lower }}
+mail.from: '{{ sentry_smtp_from }}'
+{% else %}
+mail.backend: 'dummy'
+mail.from: '{{ sentry_smtp_from }}'
+{% endif %}
+
+###############
+# Auth / Beacon
+###############
+
+# auth.allow-registration et beacon.anonymous se gèrent désormais via l'UI
+# Admin de Sentry (ou la table sentry_option). Les laisser dans config.yml
+# les rend "immutable on disk" et bloque toute modification ultérieure —
+# y compris pendant le premier login (erreur `immutable_option`).
+# Les defaults Sentry sont déjà sains: registration = false, beacon = true.

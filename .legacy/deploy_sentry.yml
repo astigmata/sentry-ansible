@@ -1,0 +1,86 @@
+- hosts: sentry_hosts
+  user: vagrant
+  become: yes
+  vars_files:
+    - group_vars/become_password.yml
+    - "vars/env_{{ env }}.yml"
+    - vars/password.yml
+
+  roles:
+    # This role must install Docker AND the "docker compose" (V2) plugin
+    - { role: docker, tags: docker }
+
+  tasks:
+  - name: "Ensure the parent directory exists"
+    file:
+      path: "/home/app/{{ product_name }}/"
+      state: directory
+      mode: '0755'
+
+  - name: "Clone the Sentry Self-Hosted repository (modern)"
+    git:
+      # MODIFIED: Using the new official repository
+      repo: https://github.com/getsentry/self-hosted.git
+      dest: "/home/app/{{ product_name }}/"
+      # NOTE: We clone the main branch to get the latest installer
+      # The Sentry version will be fixed by the environment variable below
+      version: main
+      clone: yes
+      force: yes
+      update: yes
+
+  - name: "Run Sentry install script (non-interactive mode)"
+    shell: >
+      SENTRY_IMAGE=getsentry/sentry:{{ sentry_version }}
+      ./install.sh
+      --skip-user-creation
+      --no-report-self-hosted-issues
+    args:
+      chdir: "/home/app/{{ product_name }}/"
+      # MODIFIED: Idempotency is based on .env, the main generated file
+      creates: "/home/app/{{ product_name }}/.env"
+
+  - name: "Configure the mail (SMTP) server in .env"
+    lineinfile:
+       path: "/home/app/{{ product_name }}/.env"
+       # Ensures the line exists and matches this value
+       regexp: '^SENTRY_MAIL_HOST='
+       line: "SENTRY_MAIL_HOST={{ sentry_smtp_server }}" # Assuming smtp, not snmp
+       state: present
+
+  - name: "Start all Sentry services (Docker Compose)"
+    # MODIFIED: Using the new 'docker compose' command (no hyphen)
+    command: docker compose up -d
+    args:
+      chdir: "/home/app/{{ product_name }}"
+    register: docker_output
+    changed_when: "'Starting' in docker_output.stdout or 'Creating' in docker_output.stdout or 'Started' in docker_output.stdout"
+
+  # NOTE: The next 3 tasks handle user creation idempotently
+  # They use a "lock" file to avoid running the command every time.
+  - name: "Check if the admin user was already created (via lock file)"
+    stat:
+      path: "/home/app/{{ product_name }}/.admin_created_{{ sentry_admin_mail }}"
+    register: is_sentry_admin_mail
+
+  - name: "Create Sentry Super-Admin user (if not existing)"
+    # MODIFIED: Using 'docker compose' (no hyphen)
+    shell: >
+      docker compose
+      run --rm web createuser
+      --force-update
+      --superuser
+      --email {{ sentry_admin_mail }}
+      --password {{ sentry_admin_pwd }}
+    args:
+      chdir: "/home/app/{{ product_name }}/"
+    when: not is_sentry_admin_mail.stat.exists
+    register: create_user_output
+
+  - name: "Create the lock file to mark the user as created"
+    file:
+      path: "/home/app/{{ product_name }}/.admin_created_{{ sentry_admin_mail }}"
+      state: touch
+      mode: '0644'
+    # Only runs if the "Create Sentry Super-Admin user" task was executed and succeeded
+    when: create_user_output.changed

@@ -1,0 +1,72 @@
+---
+# Les fichiers de config sont versionnés dans le dépôt self-hosted en .example.
+# install.sh copie .example -> sans suffixe au premier run. On préfère piloter
+# nous-mêmes le contenu en écrasant systématiquement les versions templates.
+
+- name: Template sentry/config.yml
+  # On n'inclut pas le contenu upstream : install.sh sed-replace TOUTES les
+  # lignes `system.secret-key:` (y compris nos overrides) et certaines
+  # versions de Sentry refusent les YAML avec clés dupliquées. On écrit donc
+  # un config.yml complet et minimal qui couvre exactement ce dont la stack
+  # a besoin par-dessus les defaults compilés dans l'image.
+  ansible.builtin.template:
+    src: config.yml.j2
+    dest: "{{ sentry_install_dir }}/sentry/config.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: sentry_changed
+
+- name: Read upstream sentry/sentry.conf.example.py
+  ansible.builtin.slurp:
+    src: "{{ sentry_install_dir }}/sentry/sentry.conf.example.py"
+  register: sentry_upstream_conf_py
+
+- name: Template sentry/sentry.conf.py (upstream + SECRET_KEY override)
+  # Sentry/Django ont un piège de bootstrap : pendant le chargement initial
+  # de Django settings, certaines extensions (sentry.utils.email.address)
+  # créent un Signer qui lit settings.SECRET_KEY. Cette première lecture est
+  # cachée dans Django.LazySettings.__dict__, AVANT que bootstrap_options
+  # n'ait copié system.secret-key depuis config.yml vers SECRET_KEY.
+  # Résultat: SECRET_KEY reste empty -> ImproperlyConfigured.
+  # On contourne en définissant SECRET_KEY directement dans sentry.conf.py
+  # (qui est exec'd à l'intérieur du module settings, donc visible dès le
+  # premier `dir()` walk de Django.Settings.__init__).
+  ansible.builtin.template:
+    src: sentry.conf.py.j2
+    dest: "{{ sentry_install_dir }}/sentry/sentry.conf.py"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    upstream_conf_py_content: "{{ sentry_upstream_conf_py.content | b64decode }}"
+  notify: sentry_changed
+
+- name: Read upstream .env shipped with the self-hosted repo
+  ansible.builtin.slurp:
+    src: "{{ sentry_install_dir }}/.env"
+  register: sentry_upstream_env
+
+- name: Template .env.custom (superset of .env + nos overrides)
+  # install.sh / _lib.sh charge .env.custom EN REMPLACEMENT de .env quand
+  # il existe (pas en surcouche). On y remet donc tout le contenu d'origine
+  # puis on ajoute nos surcharges en fin de fichier — la dernière assignation
+  # l'emporte au sourcing `set -a; . file`.
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ sentry_install_dir }}/.env.custom"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    upstream_env_content: "{{ sentry_upstream_env.content | b64decode }}"
+  notify: sentry_changed
+
+- name: Template enhance-image.sh (image build hook)
+  ansible.builtin.template:
+    src: enhance-image.sh.j2
+    dest: "{{ sentry_install_dir }}/sentry/enhance-image.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: sentry_changed

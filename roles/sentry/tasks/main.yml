@@ -1,0 +1,102 @@
+---
+- name: Ensure sentry group exists
+  ansible.builtin.group:
+    name: "{{ sentry_group }}"
+    system: true
+
+- name: Ensure sentry user exists
+  ansible.builtin.user:
+    name: "{{ sentry_user }}"
+    group: "{{ sentry_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ sentry_install_dir }}"
+    create_home: false
+
+- name: Ensure base directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ sentry_install_dir }}"
+    - "{{ sentry_state_dir }}"
+
+- name: Read currently installed version (if any)
+  ansible.builtin.slurp:
+    src: "{{ sentry_version_marker }}"
+  register: sentry_installed_version_raw
+  failed_when: false
+  changed_when: false
+
+- name: Set facts about install state
+  ansible.builtin.set_fact:
+    sentry_installed_version: >-
+      {{
+        (sentry_installed_version_raw.content | b64decode | trim)
+        if (sentry_installed_version_raw.content is defined)
+        else ''
+      }}
+    sentry_first_install: "{{ sentry_installed_version_raw.content is not defined }}"
+
+- name: Show install state
+  ansible.builtin.debug:
+    msg: >-
+      First install: {{ sentry_first_install }} |
+      Currently installed: '{{ sentry_installed_version }}' |
+      Target: '{{ sentry_version }}'
+
+- name: Force re-run of install.sh when marker doesn't match target version
+  # Filet de sécurité pour les cas où un install.sh précédent a échoué en
+  # cours de route : git était déjà checked-out et les templates étaient déjà
+  # écrits, donc rien ne notifierait `sentry_changed` au run suivant et
+  # l'install resterait coincée. Tant que /var/lib/sentry-deploy/installed_version
+  # n'est pas écrit avec la version cible, on relance install.sh.
+  ansible.builtin.debug:
+    msg: "Pending install — marker='{{ sentry_installed_version }}' target='{{ sentry_version }}', re-running install.sh"
+  changed_when: sentry_installed_version != sentry_version
+  notify: sentry_changed
+
+- name: Checkout self-hosted repository at requested tag
+  ansible.builtin.git:
+    repo: "{{ sentry_repo_url }}"
+    dest: "{{ sentry_install_dir }}"
+    version: "{{ sentry_version }}"
+    force: true
+    depth: 1
+  register: sentry_repo
+  notify: sentry_changed
+
+- name: Configure Sentry
+  ansible.builtin.import_tasks: configure.yml
+
+- name: Install systemd unit
+  ansible.builtin.import_tasks: systemd.yml
+
+# install.sh / start n'a de sens qu'après que toutes les configs sont en place.
+# Forcer le flush avant la création du superuser (qui a besoin d'une stack up).
+- name: Flush handlers (run install + restart if anything changed)
+  ansible.builtin.meta: flush_handlers
+
+- name: Create / verify superuser
+  ansible.builtin.import_tasks: superuser.yml
+
+- name: Verify Sentry web is fully ready (HTTP 200)
+  # Avec --wait dans systemd, à ce stade tous les containers sont healthy.
+  # On confirme en bout de chaîne qu'on a bien une réponse applicative,
+  # pas juste un port ouvert.
+  ansible.builtin.uri:
+    url: "http://{{ sentry_bind_address if sentry_bind_address != '0.0.0.0' else '127.0.0.1' }}:{{ sentry_bind_port }}/auth/login/"
+    method: GET
+    status_code: [200, 302]
+    follow_redirects: none
+  register: sentry_ready_check
+  retries: 30
+  delay: 5
+  until: sentry_ready_check.status in [200, 302]
+
+- name: Install healthcheck timer
+  ansible.builtin.import_tasks: healthcheck.yml
+  when: sentry_healthcheck_enabled | bool

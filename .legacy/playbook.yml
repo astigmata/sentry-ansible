@@ -1,0 +1,271 @@
+---
+- name: Deploy modern Sentry stack with individual containers
+  hosts: sentry_hosts
+  become: yes
+  vars:
+    sentry_version: "25.7.0"
+    postgres_password: "sentry123"
+    sentry_secret_key: "your-secret-key-change-me-32-chars"
+
+  tasks:
+    - name: Create sentry network
+      community.docker.docker_network:
+        name: sentry-net
+
+    - name: Create volumes
+      community.docker.docker_volume:
+        name: "{{ item }}"
+      loop:
+        - sentry-data
+        - sentry-postgres
+        - sentry-redis
+        - sentry-kafka
+        - sentry-clickhouse
+        - sentry-symbolicator
+
+    - name: Deploy Redis container
+      community.docker.docker_container:
+        name: sentry-redis
+        image: "redis:7-alpine"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        volumes:
+          - sentry-redis:/data
+        memory: "512m"
+        cpus: "0.5"
+        memory_reservation: "256m"
+
+    - name: Deploy PostgreSQL container
+      community.docker.docker_container:
+        name: sentry-postgres
+        image: "postgres:15"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        env:
+          POSTGRES_USER: sentry
+          POSTGRES_PASSWORD: "{{ postgres_password }}"
+          POSTGRES_DB: sentry
+        volumes:
+          - sentry-postgres:/var/lib/postgresql/data
+        memory: "2g"
+        cpus: "1.0"
+        memory_reservation: "1g"
+
+    - name: Deploy Zookeeper container
+      community.docker.docker_container:
+        name: sentry-zookeeper
+        image: "confluentinc/cp-zookeeper:7.4.0"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        env:
+          ZOOKEEPER_CLIENT_PORT: "2181"
+          ZOOKEEPER_TICK_TIME: "2000"
+        memory: "512m"
+        cpus: "0.5"
+        memory_reservation: "256m"
+
+    - name: Deploy Kafka container
+      community.docker.docker_container:
+        name: sentry-kafka
+        image: "confluentinc/cp-kafka:7.4.0"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        env:
+          KAFKA_ZOOKEEPER_CONNECT: sentry-zookeeper:2181
+          KAFKA_LISTENERS: INTERNAL://0.0.0.0:9093,EXTERNAL://0.0.0.0:9092
+          KAFKA_ADVERTISED_LISTENERS: INTERNAL://sentry-kafka:9093,EXTERNAL://sentry-kafka:9092
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+          KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+          KAFKA_BROKER_ID: "1"
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+        volumes:
+          - sentry-kafka:/var/lib/kafka/data
+        memory: "1g"
+        cpus: "1.0"
+        memory_reservation: "512m"
+
+    - name: Deploy ClickHouse container
+      community.docker.docker_container:
+        name: sentry-clickhouse
+        image: "clickhouse/clickhouse-server:23.3.8.21-alpine"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        volumes:
+          - sentry-clickhouse:/var/lib/clickhouse
+        ulimits:
+          - nofile:262144:262144
+        memory: "4g"
+        cpus: "2.0"
+        memory_reservation: "2g"
+
+    - name: Deploy Symbolicator container
+      community.docker.docker_container:
+        name: sentry-symbolicator
+        image: "ghcr.io/getsentry/symbolicator:{{ sentry_version }}"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        command: run
+        volumes:
+          - sentry-symbolicator:/data
+        memory: "1g"
+        cpus: "1.0"
+        memory_reservation: "512m"
+
+    - name: Deploy Snuba API container
+      community.docker.docker_container:
+        name: sentry-snuba-api
+        image: "ghcr.io/getsentry/snuba:{{ sentry_version }}"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        command: api
+        env:
+          SNUBA_SETTINGS: docker
+          CLICKHOUSE_HOST: sentry-clickhouse
+          DEFAULT_BROKERS: sentry-kafka:9093
+        memory: "2g"
+        cpus: "1.0"
+        memory_reservation: "1g"
+
+    - name: Deploy Snuba Consumer container
+      community.docker.docker_container:
+        name: sentry-snuba-consumer
+        image: "ghcr.io/getsentry/snuba:{{ sentry_version }}"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        command: consumer --storage errors --auto-offset-reset=latest --max-batch-time-ms 750
+        env:
+          SNUBA_SETTINGS: docker
+          CLICKHOUSE_HOST: sentry-clickhouse
+          DEFAULT_BROKERS: sentry-kafka:9093
+        memory: "1g"
+        cpus: "1.0"
+        memory_reservation: "512m"
+
+    - name: Deploy Sentry web container
+      community.docker.docker_container:
+        name: sentry-web
+        image: "ghcr.io/getsentry/sentry:{{ sentry_version }}"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        ports:
+          - "9000:9000"
+        command: run web
+        env:
+          SENTRY_SECRET_KEY: "{{ sentry_secret_key }}"
+          SENTRY_POSTGRES_HOST: sentry-postgres
+          SENTRY_POSTGRES_PORT: "5432"
+          SENTRY_DB_NAME: sentry
+          SENTRY_DB_USER: sentry
+          SENTRY_DB_PASSWORD: "{{ postgres_password }}"
+          SENTRY_REDIS_HOST: sentry-redis
+          SENTRY_REDIS_PORT: "6379"
+          SENTRY_REDIS_DB: "0"
+          SNUBA: "http://sentry-snuba-api:1218"
+          SYMBOLICATOR_URL: "http://sentry-symbolicator:3021"
+          SENTRY_KAFKA_HOSTS: sentry-kafka:9093
+          SENTRY_USE_BIG_INTS: "1"
+          SENTRY_SINGLE_ORGANIZATION: "1"
+        volumes:
+          - sentry-data:/data
+        memory: "2g"
+        cpus: "1.5"
+        memory_reservation: "1g"
+
+    - name: Deploy Sentry worker container
+      community.docker.docker_container:
+        name: sentry-worker
+        image: "ghcr.io/getsentry/sentry:{{ sentry_version }}"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        command: run worker
+        env:
+          SENTRY_SECRET_KEY: "{{ sentry_secret_key }}"
+          SENTRY_POSTGRES_HOST: sentry-postgres
+          SENTRY_POSTGRES_PORT: "5432"
+          SENTRY_DB_NAME: sentry
+          SENTRY_DB_USER: sentry
+          SENTRY_DB_PASSWORD: "{{ postgres_password }}"
+          SENTRY_REDIS_HOST: sentry-redis
+          SENTRY_REDIS_PORT: "6379"
+          SENTRY_REDIS_DB: "0"
+          SNUBA: "http://sentry-snuba-api:1218"
+          SYMBOLICATOR_URL: "http://sentry-symbolicator:3021"
+          SENTRY_KAFKA_HOSTS: sentry-kafka:9093
+          SENTRY_USE_BIG_INTS: "1"
+          SENTRY_SINGLE_ORGANIZATION: "1"
+        volumes:
+          - sentry-data:/data
+        memory: "3g"
+        cpus: "2.0"
+        memory_reservation: "1.5g"
+
+    - name: Deploy Sentry cron container
+      community.docker.docker_container:
+        name: sentry-cron
+        image: "ghcr.io/getsentry/sentry:{{ sentry_version }}"
+        state: started
+        restart_policy: unless-stopped
+        networks:
+          - name: sentry-net
+        command: run cron
+        env:
+          SENTRY_SECRET_KEY: "{{ sentry_secret_key }}"
+          SENTRY_POSTGRES_HOST: sentry-postgres
+          SENTRY_POSTGRES_PORT: "5432"
+          SENTRY_DB_NAME: sentry
+          SENTRY_DB_USER: sentry
+          SENTRY_DB_PASSWORD: "{{ postgres_password }}"
+          SENTRY_REDIS_HOST: sentry-redis
+          SENTRY_REDIS_PORT: "6379"
+          SENTRY_REDIS_DB: "0"
+          SNUBA: "http://sentry-snuba-api:1218"
+          SYMBOLICATOR_URL: "http://sentry-symbolicator:3021"
+          SENTRY_KAFKA_HOSTS: sentry-kafka:9093
+          SENTRY_USE_BIG_INTS: "1"
+          SENTRY_SINGLE_ORGANIZATION: "1"
+        volumes:
+          - sentry-data:/data
+        memory: "512m"
+        cpus: "0.5"
+        memory_reservation: "256m"
+
+    - name: Wait for services to be ready
+      pause:
+        seconds: 30
+
+    - name: Initialize Sentry database
+      community.docker.docker_container_exec:
+        container: sentry-web
+        command: sentry upgrade --noinput
+
+    - name: Create Sentry superuser
+      community.docker.docker_container_exec:
+        container: sentry-web
+        command: >
+          sentry createuser
+          --email admin@localhost
+          --password admin123
+          --superuser
+          --no-input
+      ignore_errors: yes

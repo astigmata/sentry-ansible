@@ -1,0 +1,12 @@
+---
+
+- hosts: all
+  user: root
+  vars:
+  roles:
+  - docker
+  tasks:
+  - name: Ensure that the is up
+    service:
+      name: docker
+      state: started

@@ -1,0 +1,33 @@
+#!/bin/bash
+{{ ansible_managed | comment }}
+# Healthcheck Sentry — exécuté par sentry-healthcheck.timer.
+#
+# - Curl /_health/ sur le bind local : Sentry répond 200 si Postgres + Redis
+#   sont joignables, 500 sinon. C'est le check officiel utilisé par le
+#   docker-compose upstream.
+# - Sortie != 0 sur erreur — systemd journalise via journalctl -u sentry-healthcheck.
+# - Un éventuel monitoring externe (Prometheus node_exporter textfile, Datadog
+#   systemd integration, etc.) peut observer l'état via :
+#       systemctl is-failed sentry-healthcheck.service
+#   ou parser /var/log/sentry-healthcheck.log.
+
+set -euo pipefail
+
+URL="http://{{ sentry_bind_address if sentry_bind_address != '0.0.0.0' else '127.0.0.1' }}:{{ sentry_bind_port }}/_health/"
+LOG="{{ sentry_healthcheck_logfile }}"
+TIMEOUT={{ sentry_healthcheck_timeout_seconds }}
+
+ts() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
+
+http_code=$(curl --silent --show-error --output /dev/null \
+                 --write-out '%{http_code}' \
+                 --max-time "$TIMEOUT" \
+                 "$URL" || echo "000")
+
+if [[ "$http_code" == "200" ]]; then
+  echo "$(ts) OK   $URL -> 200" >> "$LOG"
+  exit 0
+fi
+
+echo "$(ts) FAIL $URL -> $http_code" >> "$LOG"
+exit 1
